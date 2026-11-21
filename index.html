@@ -153,7 +153,7 @@ $('gateForm').onsubmit=e=>{
 
 /* ---------------- data from the bus app ---------------- */
 let STOPS=[],ROUTES=[],MANIFEST=new Set(),AUDIO_NAME=new Map();
-let VOICE=new Map(),SKIP_ENGLISH=new Set(),TXT=null,TR=null,AI_BASE='https://168-110-38-243.sslip.io';
+let VOICE=new Map(),STOP_RULE=()=>({}),TXT=null,TR=null,AI_BASE='https://168-110-38-243.sslip.io';
 async function text(url){const r=await fetch(url,{cache:'no-cache'});if(!r.ok)throw new Error(url+' '+r.status);return r.text();}
 function jsonAfter(src,marker){
   const i=src.indexOf(marker);if(i<0)throw new Error(marker+' 없음');
@@ -190,16 +190,22 @@ function init(){
     STOPS.forEach(s=>{if(s.audioName&&s.audioName!==s.name&&!AUDIO_NAME.has(s.name))AUDIO_NAME.set(s.name,s.audioName);});
     MANIFEST=new Set(JSON.parse(manifest));
     try{VOICE=new Map(Object.entries(await (await fetch(LED+'voice-groups.json',{cache:'no-cache'})).json()).map(([k,v])=>[k.replace(/\s*\(\d+\)$/,''),String(v)]));}catch(e){VOICE=new Map();}
-    // Reuse the app's own rules so exports always match the simulation.
-    const skip=patch.match(/const skipEnglish=new Set\((\[[^\]]*\])\)/);
-    if(skip)SKIP_ENGLISH=new Set(JSON.parse(skip[1].replace(/'/g,'"')));
+    // Reuse the app's own stop rules (gapless-patch STOP_AUDIO_RULES + the shared audio-settings.json), so exports
+    // match what the app actually plays: english 'off' = no English, 'ad' = the (1) clip is an ad, no "This stop is".
+    const RULES=Object.create(null),ruleKey=n=>String(n||'').replace(/\s*\(1\)$/,'').replace(/[\s.·ㆍ]/g,'');
+    try{const m=patch.match(/const STOP_AUDIO_RULES=Object\.assign\(Object\.create\(null\),(\{[\s\S]*?\})\);/);
+      if(m)for(const [k,v] of Object.entries(new Function('return '+m[1])()))RULES[ruleKey(k)]=Object.assign({},v);}catch(e){console.warn('stop rules',e);}
+    try{const st=await (await fetch(LED+'audio-settings.json',{cache:'no-cache'})).json();
+      for(const [k,v] of Object.entries(st&&st.stops||{}))if(v&&typeof v==='object')RULES[ruleKey(k)]=Object.assign(RULES[ruleKey(k)]||{},v);}catch(e){console.warn('audio-settings',e);}
+    STOP_RULE=n=>RULES[ruleKey(n)]||{};
+    var skipCount=Object.values(RULES).filter(r=>r.english==='off').length;
     const ai=patch.match(/const AI_TTS_DEFAULT='([^']+)'/);if(ai)AI_BASE=ai[1];
     try{const v=localStorage.getItem('aiTtsUrl');if(v)AI_BASE=v;}catch(e){}
     AI_BASE=AI_BASE.replace(/\/+$/,'');
     window.LED_BASE=LED;  // official English table (stop-en.json) lives on the bus app site
     TR=new Function(between(html,'const STOP_TEXT_EN=','async function englishNameFor')+';return {romanizeKorean,translateStationName};')();
     TXT=new Function('romanizeKorean',between(patch,'const LATIN_KO=','const AiCache')+';return {koreanizeLatin,koreanizeNumbers,spaceLongKoreanName,speakableEnglish};')(TR.romanizeKorean);
-    setStatus(`준비 완료 · 녹음 ${MANIFEST.size}개 · 영어 제외 ${SKIP_ENGLISH.size}곳`);
+    setStatus(`준비 완료 · 녹음 ${MANIFEST.size}개 · 영어 제외 ${skipCount}곳`);
   })().catch(e=>{setStatus('데이터를 불러오지 못했습니다: '+e.message);ready=null;throw e;});
   return ready;
 }
@@ -329,8 +335,9 @@ async function clip(category,key,names=[]){
   return v;
 }
 function specsFor(names,i){
-  const stop=names[i],next=names[i+1],skip=SKIP_ENGLISH.has(stop);
-  const en=skip?[]:[['phrases_en','thisstopis'],['stops',stop+' (1)']];
+  const stop=names[i],next=names[i+1],rule=STOP_RULE(stop);
+  // 'off': no English; 'ad': the "(1)" clip is the stop's own ad right after the Korean (none at the terminus)
+  const en=rule.english==='off'?[]:rule.english==='ad'?(next?[['stops',stop+' (1)']]:[]):[['phrases_en','thisstopis'],['stops',stop+' (1)']];
   return next
     ? [['phrases','이번정류소'],['stops',stop],['phrases','다음정류소'],['stops',next],...en]
     : [['phrases','이번정류소'],['stops',stop],...en,['phrases','종착']];
@@ -348,7 +355,7 @@ async function buildOne(names,i){
   const total=parts.reduce((n,p)=>n+p.x.length,0);
   const out=new Float32Array(Math.max(1,total));let off=0;
   parts.forEach(p=>{for(let n=0;n<p.x.length;n++)out[off+n]=p.x[n]*p.g;off+=p.x.length;});
-  return {wav:encodeWav(out),ai,missing,skipEnglish:SKIP_ENGLISH.has(names[i]),seconds:out.length/SR};
+  return {wav:encodeWav(out),ai,missing,skipEnglish:STOP_RULE(names[i]).english==='off',seconds:out.length/SR};
 }
 function encodeWav(x){
   const b=new ArrayBuffer(44+x.length*2),v=new DataView(b),w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
