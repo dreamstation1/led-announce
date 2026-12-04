@@ -88,6 +88,7 @@ li.running{border-color:var(--accent)!important}
       <button id="stop" disabled>중지</button>
       <button id="zip" disabled>전체 ZIP 받기</button>
     </div>
+    <label class="hint" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="extraAds" checked> AI 영어 안내 뒤에 공익광고를 랜덤으로 붙이기 (시뮬레이션처럼 70% 확률, 원래 광고를 잘라낸 녹음도 포함)</label>
     <div id="progressBar"><div></div></div>
     <div id="status">준비 중…</div>
     <ul id="results"></ul>
@@ -342,8 +343,25 @@ function specsFor(names,i){
     ? [['phrases','이번정류소'],['stops',stop],['phrases','다음정류소'],['stops',next],...en]
     : [['phrases','이번정류소'],['stops',stop],...en,['phrases','종착']];
 }
+// Same rule as the app (gapless-patch appendEnglishTtsExtra): after an AI English stop name, or a recording
+// whose original trailing announcement was cut off (audio-extra-ok.json), add one random extra 70% of the time.
+const EXTRA_COUNT=28,EXTRA_PROB=.7;let EXTRA_OK=null;
+const extraKey=k=>String(k||'').replace(/\.wav$/i,'').replace(/\s/g,'');
+async function extraOk(){
+  if(!EXTRA_OK){EXTRA_OK=new Set();try{const a=await (await fetch(LED+'audio-extra-ok.json',{cache:'no-cache'})).json();if(Array.isArray(a))a.forEach(n=>EXTRA_OK.add(extraKey(n)));}catch(e){}}
+  return EXTRA_OK;
+}
+async function randomExtra(){
+  if(Math.random()>=EXTRA_PROB)return null;
+  const f='tts-extra-'+String(1+Math.floor(Math.random()*EXTRA_COUNT)).padStart(2,'0')+'.wav';
+  const id='extras|'+f;
+  if(!clipCache.has(id))clipCache.set(id,fetch(LED+'audio/'+f).then(r=>r.ok?r.arrayBuffer():Promise.reject()).then(decode).catch(()=>{clipCache.delete(id);return null;}));
+  const x=await clipCache.get(id);
+  return x?{x,file:f}:null;
+}
 async function buildOne(names,i){
-  const specs=specsFor(names,i),parts=[],missing=[];let ai=0;
+  const specs=specsFor(names,i),parts=[],missing=[];let ai=0,extra=null;
+  const wantExtra=$('extraAds')?.checked;
   for(const [cat,key] of specs){
     if(cancelled)throw new Error('중지됨');
     const c=await clip(cat,key,names);
@@ -351,11 +369,15 @@ async function buildOne(names,i){
     if(c.src==='ai')ai++;
     const t=trim(c.x),g=loudnessGain(t);
     parts.push({x:t,g});
+    if(wantExtra&&!extra&&cat==='stops'&&/ \(1\)$/.test(key)&&STOP_RULE(names[i]).english!=='ad'&&(c.src==='ai'||(await extraOk()).has(extraKey(c.file||key)))){
+      const e=await randomExtra();
+      if(e){const et=trim(e.x);parts.push({x:et,g:loudnessGain(et)});extra=e.file;}
+    }
   }
   const total=parts.reduce((n,p)=>n+p.x.length,0);
   const out=new Float32Array(Math.max(1,total));let off=0;
   parts.forEach(p=>{for(let n=0;n<p.x.length;n++)out[off+n]=p.x[n]*p.g;off+=p.x.length;});
-  return {wav:encodeWav(out),ai,missing,skipEnglish:STOP_RULE(names[i]).english==='off',seconds:out.length/SR};
+  return {wav:encodeWav(out),ai,extra,missing,skipEnglish:STOP_RULE(names[i]).english==='off',seconds:out.length/SR};
 }
 function encodeWav(x){
   const b=new ArrayBuffer(44+x.length*2),v=new DataView(b),w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
@@ -415,7 +437,7 @@ $('start').onclick=async()=>{
       const file=fileFor(i);
       outputs.push({name:file,data:r.wav});aiCount+=r.ai?1:0;missCount+=r.missing.length?1:0;
       const tags=[];
-      tags.push(r.ai?`<span class="tag ai">AI ${r.ai}개</span>`:'<span class="tag rec">녹음만</span>');
+      tags.push(r.ai?`<span class="tag ai">AI ${r.ai}개</span>`:'<span class="tag rec">녹음만</span>');if(r.extra)tags.push('<span class="tag ai">+공익광고</span>');
       if(r.skipEnglish)tags.push('<span class="tag skip">영어 제외</span>');
       if(r.missing.length)tags.push(`<span class="tag miss" title="${r.missing.join(', ').replace(/"/g,'&quot;')}">누락 ${r.missing.length}</span>`);
       tags.push(`<span class="tag">${r.seconds.toFixed(1)}초</span>`);
