@@ -343,7 +343,7 @@ async function clip(category,key,names=[]){
 function specsFor(names,i){
   const stop=names[i],next=names[i+1],rule=STOP_RULE(stop);
   // 'off': no English; 'ad': the "(1)" clip is the stop's own ad right after the Korean (none at the terminus)
-  const en=rule.english==='off'?[]:rule.english==='ad'?(next?[['stops',stop+' (1)']]:[]):[['phrases_en','thisstopis'],['stops',stop+' (1)']];
+  const en=rule.english==='off'?[]:rule.english==='ad'?(next&&i>0?[['stops',stop+' (1)']]:[]):[['phrases_en','thisstopis'],['stops',stop+' (1)']];
   return next
     ? [['phrases','이번정류소'],['stops',stop],['phrases','다음정류소'],['stops',next],...en]
     : [['phrases','이번정류소'],['stops',stop],...en,['phrases','종착']];
@@ -367,14 +367,17 @@ async function randomExtra(){
 async function buildOne(names,i){
   const specs=specsFor(names,i),parts=[],missing=[];let ai=0,extra=null;
   const wantExtra=$('extraAds')?.checked;
+  // 첫 정류장과 종점에는 공익광고가 없다 (2026-12-05): no random extra, and a recording with its ad built in (>4.5 s) is left out.
+  const edge=i===0||!names[i+1];
   for(const [cat,key] of specs){
     if(cancelled)throw new Error('중지됨');
     const c=await clip(cat,key,names);
     if(!c){missing.push(key);continue;}
+    if(edge&&cat==='stops'&&/ \(1\)$/.test(key)&&c.src!=='ai'&&c.x.length/SR>4.5){if(parts.length&&parts[parts.length-1].this)parts.pop();continue;}
     if(c.src==='ai')ai++;
     const t=trim(c.x),g=loudnessGain(t);
-    parts.push({x:t,g});
-    if(wantExtra&&!extra&&cat==='stops'&&/ \(1\)$/.test(key)&&STOP_RULE(names[i]).english!=='ad'&&(c.src==='ai'||(await extraOk()).has(extraKey(c.file||key)))){
+    parts.push({x:t,g,this:cat==='phrases_en'});
+    if(wantExtra&&!edge&&!extra&&cat==='stops'&&/ \(1\)$/.test(key)&&STOP_RULE(names[i]).english!=='ad'&&(c.src==='ai'||(await extraOk()).has(extraKey(c.file||key)))){
       const e=await randomExtra();
       if(e){const et=trim(e.x);parts.push({x:et,g:loudnessGain(et)});extra=e.file;}
     }
