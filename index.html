@@ -309,13 +309,13 @@ async function aiSynth(textIn,lang,source,voice){
   return best;
 }
 // -> {x: Float32Array, src:'rec'|'ai'} or null
-// Same voice-group rule as the app: a stop with a recording has a known group (1/2); a stop
-// without one uses the group of the nearest recorded stop in this list (earlier first).
+// A stop with no recording is one whose name changed recently (or a new stop): read it with the
+// new-style voice (server /tts voice=3 = bus_jsk, "목소리 8 (신형)" on the TTS page), not the old
+// voice of the nearest recorded stop. A stop with a recording plays the recording, so the voice
+// only matters for AI stops.
+const NEW_STYLE_VOICE='3';
 function voiceFor(name,names){
-  if(VOICE.has(name))return VOICE.get(name);
-  const i=names.indexOf(name);if(i<0)return '';
-  for(let d=1;d<names.length;d++)for(const j of [i-d,i+d])if(j>=0&&j<names.length&&VOICE.has(names[j]))return VOICE.get(names[j]);
-  return '';
+  return NEW_STYLE_VOICE;
 }
 async function clip(category,key,names=[]){
   const voice=category==='stops'&&!/ \(1\)$/.test(key)?voiceFor(key,names):'';
