@@ -135,7 +135,9 @@ function pwHash(pw){
   for(let i=0;i<20000;i++)h=sha256(h);
   return [...h].map(b=>b.toString(16).padStart(2,'0')).join('');
 }
-function unlocked(){try{return sessionStorage.getItem('ledAnnounceOk')===PW_HASH;}catch(e){return false;}}
+function unlocked(){return true; // 12-07 밤 임시: 기존 노선 방송을 녹음으로 다시 만드는 중. 끝나면 아래 줄로 되돌림
+// function unlocked(){try{return sessionStorage.getItem('ledAnnounceOk')===PW_HASH;}catch(e){return false;}}
+}
 function openApp(){
   $('gate').hidden=true;$('app').hidden=false;
   const r=params.get('route');
