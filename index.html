@@ -295,6 +295,7 @@ function recordingFile(category,key){
     const suffix=(key.match(/ \(1\)$/)||[''])[0],base=suffix?key.slice(0,-suffix.length):key;
     const audio=AUDIO_NAME.get(base);if(audio)keys.add(audio+suffix);
     const noPlatform=base.replace(/\s*\(\d+번홈\)\s*$/,'').trim();if(noPlatform!==base)keys.add(noPlatform+suffix);
+    keys.add(key.replace(/\s*\.\s*/g,'.'));
     if(base.includes('.')){const first=base.split('.')[0].trim();if(first&&first!==base)keys.add(first+suffix);}
   }
   for(const k of keys)for(const ext of ['.wav','.mp3'])for(const f of [k+ext,category+'/'+k+ext])if(MANIFEST.has(f))return f;
